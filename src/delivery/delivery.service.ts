@@ -14,6 +14,7 @@ import {
   getOrderCurrencyCode,
   LEGACY_CART_CURRENCY,
 } from '../orders/order-amounts'
+import { assertCurrentCart } from '../orders/cart-offer'
 import { runCartTransaction } from '../orders/cart-transaction'
 import { PrismaService } from '../prisma/prisma.service'
 import {
@@ -60,11 +61,11 @@ export class DeliveryService {
 
   saveSelection(userId: string, input: SetOrderDeliveryInput) {
     return runCartTransaction(this.prisma, (tx) =>
-      this.saveSelectionForCart(tx, userId, input),
+      this.saveSelectionInTransaction(tx, userId, input),
     )
   }
 
-  private async saveSelectionForCart(
+  async saveSelectionInTransaction(
     tx: Prisma.TransactionClient,
     userId: string,
     { orderId, addressId, currencyCode, method }: SetOrderDeliveryInput,
@@ -73,9 +74,8 @@ export class DeliveryService {
     const order = await tx.order.findUnique({
       where,
       select: {
-        orderItems: {
-          select: { currencyCode: true, price: true, quantity: true },
-        },
+        cartMode: true,
+        orderItems: true,
       },
     })
     if (!order) throw new NotFoundException('Pending cart not found')
@@ -85,6 +85,7 @@ export class DeliveryService {
     if (order.orderItems.some((item) => item.quantity < 1)) {
       throw new BadRequestException('Use positive quantities in the cart')
     }
+    await assertCurrentCart(tx, order.cartMode, order.orderItems)
     const cartCurrency = getOrderCurrencyCode(
       order.orderItems,
       LEGACY_CART_CURRENCY,

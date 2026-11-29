@@ -5,25 +5,29 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
-import { OrderStatus, ShippingMethod, Prisma } from '@prisma/client'
+import {
+  OrderStatus,
+  ShippingMethod,
+  Prisma,
+  SellingMode,
+} from '@prisma/client'
+import { assertCurrentCart } from './cart-offer'
+import { findPendingCart } from './pending-cart'
+import { maximumCartQuantity, setCartVariant } from './cart-line'
 import { matchesAddressSnapshot } from '../delivery/delivery-address'
 import {
   getItemsSubtotal,
   getOrderCurrencyCode,
   LEGACY_CART_CURRENCY,
 } from './order-amounts'
-import { runCartTransaction } from './cart-transaction'
+import { clearCartDelivery, runCartTransaction } from './cart-transaction'
 
 @Injectable()
 export class OrdersService {
   constructor(private readonly prismaService: PrismaService) {}
 
-  async findOrders(userId?: string, status?: OrderStatus) {
-    const where: Prisma.OrderWhereInput = {}
-
-    if (userId) {
-      where.userId = userId
-    }
+  async findOrders(userId: string, status?: OrderStatus) {
+    const where: Prisma.OrderWhereInput = { userId }
 
     if (status !== undefined) {
       where.orderStatus = status
@@ -102,27 +106,66 @@ export class OrdersService {
     productId: string,
     quantity: number,
     channelId?: string,
+    transaction?: Prisma.TransactionClient,
   ) {
     if (!Number.isInteger(quantity) || quantity === 0) {
       throw new BadRequestException('Enter a nonzero whole quantity')
     }
 
-    return runCartTransaction(this.prismaService, async (tx) => {
+    const add = async (tx: Prisma.TransactionClient) => {
       const product = await tx.product.findUnique({
         where: { id: productId },
-        select: legacyCartProduct,
+        select: {
+          ...legacyCartProduct,
+          sellingModes: {
+            select: {
+              mode: true,
+              variants: { take: 2, select: { id: true } },
+            },
+          },
+        },
       })
       if (!product) throw new NotFoundException('Product not found')
 
-      let cart = await tx.order.findFirst({
-        where: { userId, orderStatus: OrderStatus.PENDING },
-        include: { orderItems: true },
-      })
+      let cart = await findPendingCart(tx, { userId }, SellingMode.RETAIL)
       const existingItem = cart?.orderItems.find(
-        (item) => item.itemId === productId,
+        (item) => item.itemId === productId && item.variantId === null,
       )
+      if (product.sellingModes.length && (!existingItem || quantity > 0)) {
+        const variants = product.sellingModes.find(
+          ({ mode }) => mode === SellingMode.RETAIL,
+        )?.variants
+        if (variants?.length !== 1 || existingItem) {
+          throw new BadRequestException(
+            'Select the exact retail variant to add it to the cart',
+          )
+        }
+        const [variant] = variants
+        const line = cart?.orderItems.find(
+          ({ variantId }) => variantId === variant.id,
+        )
+        const nextQuantity = (line?.quantity ?? 0) + quantity
+        if (nextQuantity < 1) {
+          throw new BadRequestException(
+            'The resulting cart quantity must be a positive whole number',
+          )
+        }
+        const updated = await setCartVariant(
+          tx,
+          { userId },
+          {
+            mode: SellingMode.RETAIL,
+            variantId: variant.id,
+            quantity: nextQuantity,
+            increment: false,
+            currencyCode: line?.currencyCode ?? LEGACY_CART_CURRENCY,
+          },
+          channelId,
+        )
+        return this.findCartOrder(tx, updated.id)
+      }
       const nextQuantity = (existingItem?.quantity ?? 0) + quantity
-      if (nextQuantity < 1 || nextQuantity > 2147483647) {
+      if (nextQuantity < 1 || nextQuantity > maximumCartQuantity) {
         throw new BadRequestException(
           'The resulting cart quantity must be a positive whole number',
         )
@@ -143,7 +186,9 @@ export class OrdersService {
       if (!cart) {
         cart = await tx.order.create({
           data: { userId, orderStatus: OrderStatus.PENDING, channelId },
-          include: { orderItems: true },
+          include: {
+            orderItems: { include: { item: { include: { thumbnail: true } } } },
+          },
         })
       }
 
@@ -163,58 +208,56 @@ export class OrdersService {
         })
       }
 
-      await this.clearDeliverySelection(tx, cart.id)
-      return tx.order.findUnique({
-        where: { id: cart.id },
-        include: {
-          user: true,
-          channel: true,
-          orderItems: { include: { item: true } },
-        },
-      })
-    })
+      await clearCartDelivery(tx, cart.id)
+      return this.findCartOrder(tx, cart.id)
+    }
+    return transaction
+      ? add(transaction)
+      : runCartTransaction(this.prismaService, add)
   }
 
   /**
    * Remove an item from the current user's PENDING cart
    */
-  async removeItemFromCart(userId: string, productId: string) {
-    return runCartTransaction(this.prismaService, async (tx) => {
-      const cart = await tx.order.findFirst({
-        where: { userId, orderStatus: OrderStatus.PENDING },
-        include: { orderItems: true },
-      })
+  async removeItemFromCart(
+    userId: string,
+    productId: string,
+    transaction?: Prisma.TransactionClient,
+  ) {
+    const remove = async (tx: Prisma.TransactionClient) => {
+      const cart = await findPendingCart(tx, { userId }, SellingMode.RETAIL)
       if (!cart) throw new NotFoundException('No active cart found')
 
-      const existingItem = cart.orderItems.find(
-        (item) => item.itemId === productId,
+      const matchingLines = cart.orderItems.filter(
+        ({ itemId }) => itemId === productId,
       )
-      if (!existingItem) throw new NotFoundException('Item not found in cart')
+      const existingItem =
+        matchingLines.find(({ variantId }) => variantId === null) ??
+        (matchingLines.length === 1 ? matchingLines[0] : undefined)
+      if (!existingItem) {
+        throw new NotFoundException(
+          'Select the exact line to remove from the cart',
+        )
+      }
 
       await tx.orderItem.delete({ where: { id: existingItem.id } })
-      await this.clearDeliverySelection(tx, cart.id)
-      return tx.order.findUnique({
-        where: { id: cart.id },
-        include: {
-          user: true,
-          channel: true,
-          orderItems: { include: { item: true } },
-        },
-      })
-    })
+      await clearCartDelivery(tx, cart.id)
+      return this.findCartOrder(tx, cart.id)
+    }
+    return transaction
+      ? remove(transaction)
+      : runCartTransaction(this.prismaService, remove)
   }
 
-  private async clearDeliverySelection(
-    tx: Prisma.TransactionClient,
-    orderId: string,
-  ) {
-    const removed = await tx.orderDelivery.deleteMany({ where: { orderId } })
-    if (removed.count) {
-      await tx.order.update({
-        where: { id: orderId },
-        data: { shippingMethod: null },
-      })
-    }
+  private findCartOrder(tx: Prisma.TransactionClient, id: string) {
+    return tx.order.findUniqueOrThrow({
+      where: { id },
+      include: {
+        user: true,
+        channel: true,
+        orderItems: { include: { item: true } },
+      },
+    })
   }
 
   /**
@@ -244,7 +287,9 @@ export class OrdersService {
           data.orderStatus !== OrderStatus.SUBMITTED &&
           data.orderStatus !== OrderStatus.CANCELLED)
       ) {
-        throw new BadRequestException('This order change is unavailable to buyers')
+        throw new BadRequestException(
+          'This order change is unavailable to buyers',
+        )
       }
 
       if (
@@ -257,6 +302,7 @@ export class OrdersService {
         )
       }
       if (data.orderStatus === OrderStatus.SUBMITTED) {
+        await assertCurrentCart(tx, order.cartMode, order.orderItems)
         const currency = getOrderCurrencyCode(
           order.orderItems,
           LEGACY_CART_CURRENCY,
