@@ -4,7 +4,6 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import {
-  AddressType,
   OrderDelivery,
   OrderStatus,
   Prisma,
@@ -17,8 +16,13 @@ import {
 } from '../orders/order-amounts'
 import { runCartTransaction } from '../orders/cart-transaction'
 import { PrismaService } from '../prisma/prisma.service'
+import {
+  formatShippingAddress,
+  matchesAddressSnapshot,
+  shippingAddressWhere,
+} from './delivery-address'
 import { SetOrderDeliveryInput, SavedOrderDelivery } from './delivery.model'
-import { getDeliveryMarket, quoteDelivery } from './market'
+import { quoteDelivery } from './market'
 
 const legacyShippingMethods = {
   SNAPP: ShippingMethod.EXPRESS,
@@ -26,9 +30,13 @@ const legacyShippingMethods = {
   IRAN_POST: ShippingMethod.STANDARD,
 } as const
 
-function serialize(row: OrderDelivery): SavedOrderDelivery {
+function serialize(
+  row: OrderDelivery,
+  addressMatches: boolean,
+): SavedOrderDelivery {
   return {
     ...row,
+    addressMatches,
     shippingAmount: row.shippingAmount?.toFixed() ?? null,
     subtotal: row.subtotal.toFixed(),
     total: row.total.toFixed(),
@@ -43,7 +51,11 @@ export class DeliveryService {
     const row = await this.prisma.orderDelivery.findUnique({
       where: { orderId, order: { userId } },
     })
-    return row ? serialize(row) : null
+    if (!row) return null
+    return serialize(
+      row,
+      await matchesAddressSnapshot(this.prisma, userId, row),
+    )
   }
 
   saveSelection(userId: string, input: SetOrderDeliveryInput) {
@@ -81,40 +93,30 @@ export class DeliveryService {
       throw new BadRequestException('Use the currency of the items in the cart')
     }
 
-    const address =
-      addressId && method !== 'PICKUP'
-        ? await tx.address.findUnique({
-            where: { id: addressId, userId, type: AddressType.SHIPPING },
-          })
-        : null
-    if (method !== 'PICKUP' && !address) {
+    const address = addressId
+      ? await tx.address.findUnique({
+          where: shippingAddressWhere(addressId, userId),
+        })
+      : null
+    if (!address && (method !== 'PICKUP' || addressId)) {
       throw new BadRequestException(
         'Choose a shipping address from your account',
       )
     }
 
-    const market = getDeliveryMarket()
-    const quote = quoteDelivery(
-      address ?? { city: market.city, country: market.countryCode },
-      cartCurrency,
-    )
+    const quote = quoteDelivery(address, cartCurrency)
     const option = quote.options.find((entry) => entry.method === method)
-    if (!option)
+    const destination =
+      method === 'PICKUP'
+        ? option?.pickupAddress
+        : address && formatShippingAddress(address)
+    if (!option || !destination)
       throw new BadRequestException(
         'Delivery method is unavailable for this destination',
       )
     const subtotal = getItemsSubtotal(order.orderItems)
     const shippingAmount =
       option.amount === null ? null : new Prisma.Decimal(option.amount)
-    const destination = address
-      ? [
-          address.country,
-          address.state,
-          address.city,
-          address.street,
-          address.zipCode,
-        ].join('، ')
-      : option.pickupAddress!
     const selection = {
       method,
       currencyCode: quote.currencyCode,
@@ -134,6 +136,6 @@ export class DeliveryService {
       },
       select: { delivery: true },
     })
-    return serialize(saved.delivery!)
+    return serialize(saved.delivery!, true)
   }
 }

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
 import { OrderStatus, ShippingMethod, Prisma } from '@prisma/client'
+import { matchesAddressSnapshot } from '../delivery/delivery-address'
 import {
   getItemsSubtotal,
   getOrderCurrencyCode,
@@ -274,7 +275,8 @@ export class OrdersService {
           !order.orderItems.length ||
           !order.delivery ||
           order.delivery.currencyCode !== currency ||
-          !order.delivery.subtotal.equals(subtotal)
+          !order.delivery.subtotal.equals(subtotal) ||
+          !(await matchesAddressSnapshot(tx, userId, order.delivery))
         ) {
           throw new BadRequestException(
             'Confirm delivery for the current cart before submitting the order',

@@ -66,15 +66,16 @@ function normalize(value: string) {
 }
 
 export function quoteDelivery(
-  destination: DeliveryDestinationInput,
+  destination: DeliveryDestinationInput | null,
   currencyCode: string,
 ): DeliveryMarket {
-  const country = normalize(destination.country)
-  const city = normalize(destination.city)
-  const destinationMarkets = markets.filter(
-    (candidate) =>
-      candidate.countries.includes(country) && candidate.cities.includes(city),
-  )
+  const destinationMarkets = destination
+    ? markets.filter(
+        (candidate) =>
+          candidate.countries.includes(normalize(destination.country)) &&
+          candidate.cities.includes(normalize(destination.city)),
+      )
+    : [tehran]
   if (!destinationMarkets.length) {
     throw new GraphQLError('Delivery is unavailable for this destination', {
       extensions: { code: 'UNSUPPORTED_DELIVERY_DESTINATION' },

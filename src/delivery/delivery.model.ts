@@ -85,6 +85,9 @@ export class SavedOrderDelivery {
   @Field(() => ID, { nullable: true })
   addressId: string | null
 
+  @Field(() => Boolean)
+  addressMatches: boolean
+
   @Field(() => DeliveryMethod)
   method: DeliveryMethod
 
