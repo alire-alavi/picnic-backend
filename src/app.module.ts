@@ -20,6 +20,7 @@ import { ChannelsModule } from './channels/channels.module'
 import { ImagesModule } from './images/images.module'
 import { CurrenciesModule } from './currencies/currencies.module'
 import { AddressesModule } from './addresses/addresses.module'
+import { DeliveryModule } from './delivery/delivery.module'
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { AddressesModule } from './addresses/addresses.module'
     ImagesModule,
     CurrenciesModule,
     AddressesModule,
+    DeliveryModule,
   ],
   controllers: [AppController],
   providers: [AppService],

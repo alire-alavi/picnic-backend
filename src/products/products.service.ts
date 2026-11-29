@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service'
 import { ProductsFilter } from './dto/products.interface'
 import { Product } from './models/product.model'
 import { CatalogPackItem, ProductCatalog } from './models/product-catalog.model'
+import { getDeliveryMarket } from '../delivery/market'
 
 @Injectable()
 export class ProductsService {
@@ -37,6 +38,7 @@ export class ProductsService {
       deliveryConditions: {
         shippingIncludedInPrice: false,
         destinationRequiredForQuote: true,
+        market: getDeliveryMarket(),
       },
       sellingModes: product.sellingModes
         .filter(({ variants }) => variants.length > 0)

@@ -7,6 +7,7 @@ import {
   ObjectType,
   registerEnumType,
 } from '@nestjs/graphql'
+import { DeliveryMarket } from '../../delivery/delivery.model'
 
 registerEnumType(SellingMode, { name: 'SellingMode' })
 registerEnumType(PurchasePolicy, { name: 'PurchasePolicy' })
@@ -78,6 +79,9 @@ export class CatalogDeliveryConditions {
 
   @Field()
   destinationRequiredForQuote: boolean
+
+  @Field(() => DeliveryMarket)
+  market: DeliveryMarket
 }
 
 @ObjectType()

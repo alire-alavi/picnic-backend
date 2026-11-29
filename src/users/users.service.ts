@@ -5,7 +5,18 @@ import { PrismaService } from '../prisma/prisma.service'
 import { CreateUserInput } from './dto/create-user.input'
 import { UpdateUserInput } from './dto/update-user.input'
 import { randomBytes, scryptSync, timingSafeEqual } from 'crypto'
-import { UserRole } from '@prisma/client'
+import { Prisma, UserRole } from '@prisma/client'
+
+const userDetails = {
+  addresses: true,
+  orders: {
+    include: {
+      orderItems: true,
+      delivery: { select: { currencyCode: true } },
+    },
+  },
+  profile: true,
+} satisfies Prisma.UserInclude
 
 @Injectable()
 export class UsersService {
@@ -30,11 +41,7 @@ export class UsersService {
   async findById(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      include: {
-        addresses: true,
-        orders: true,
-        profile: true,
-      },
+      include: userDetails,
     })
     if (!user) {
       throw new BadRequestException('User not found')
@@ -219,11 +226,7 @@ export class UsersService {
         ...(input.email !== undefined && { email: input.email }),
         ...(input.name !== undefined && { name: input.name }),
       },
-      include: {
-        addresses: true,
-        orders: true,
-        profile: true,
-      },
+      include: userDetails,
     })
   }
 
@@ -241,11 +244,7 @@ export class UsersService {
     const updated = await this.prisma.user.update({
       where: { id: userId },
       data: { role },
-      include: {
-        addresses: true,
-        orders: true,
-        profile: true,
-      },
+      include: userDetails,
     })
 
     return updated
