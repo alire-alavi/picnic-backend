@@ -1,3 +1,4 @@
+import { getLegacyCartPrice, legacyCartProduct } from './legacy-cart-price'
 import {
   BadRequestException,
   Injectable,
@@ -109,7 +110,7 @@ export class OrdersService {
     return runCartTransaction(this.prismaService, async (tx) => {
       const product = await tx.product.findUnique({
         where: { id: productId },
-        select: { id: true, price: true },
+        select: legacyCartProduct,
       })
       if (!product) throw new NotFoundException('Product not found')
 
@@ -137,6 +138,8 @@ export class OrdersService {
         )
       }
 
+      const price = existingItem?.price ?? getLegacyCartPrice(product)
+
       if (!cart) {
         cart = await tx.order.create({
           data: { userId, orderStatus: OrderStatus.PENDING, channelId },
@@ -155,7 +158,7 @@ export class OrdersService {
             orderId: cart.id,
             itemId: productId,
             quantity: nextQuantity,
-            price: product.price,
+            price,
           },
         })
       }
@@ -235,11 +238,13 @@ export class OrdersService {
       if (!order) throw new NotFoundException('Order not found')
 
       if (
-        order.orderStatus === OrderStatus.CANCELLED &&
-        data.orderStatus &&
-        data.orderStatus !== OrderStatus.CANCELLED
+        order.orderStatus !== OrderStatus.PENDING ||
+        (data.orderStatus &&
+          data.orderStatus !== OrderStatus.PENDING &&
+          data.orderStatus !== OrderStatus.SUBMITTED &&
+          data.orderStatus !== OrderStatus.CANCELLED)
       ) {
-        throw new BadRequestException('A cancelled order cannot change status')
+        throw new BadRequestException('This order change is unavailable to buyers')
       }
 
       if (
@@ -251,21 +256,7 @@ export class OrdersService {
           'Use checkout to change the delivery method',
         )
       }
-      if (
-        order.delivery &&
-        order.orderStatus !== OrderStatus.PENDING &&
-        data.orderStatus === OrderStatus.PENDING
-      ) {
-        throw new BadRequestException(
-          'An order with saved delivery terms cannot be reopened',
-        )
-      }
-      if (
-        order.orderStatus === OrderStatus.PENDING &&
-        data.orderStatus &&
-        data.orderStatus !== OrderStatus.PENDING &&
-        data.orderStatus !== OrderStatus.CANCELLED
-      ) {
+      if (data.orderStatus === OrderStatus.SUBMITTED) {
         const currency = getOrderCurrencyCode(
           order.orderItems,
           LEGACY_CART_CURRENCY,

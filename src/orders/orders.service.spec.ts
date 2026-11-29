@@ -49,3 +49,26 @@ describe('Pending order submission', () => {
     )
   })
 })
+
+describe('Buyer order transitions', () => {
+  it.each([
+    [OrderStatus.PENDING, OrderStatus.SHIPPING],
+    [OrderStatus.PENDING, OrderStatus.COMPLETED],
+    [OrderStatus.SUBMITTED, OrderStatus.PENDING],
+    [OrderStatus.CANCELLED, OrderStatus.SUBMITTED],
+  ])('refuses %s to %s without writing the order', async (current, requested) => {
+    const update = jest.fn()
+    const tx = {
+      order: { findUnique: jest.fn().mockResolvedValue({ orderStatus: current }), update },
+    }
+    const prisma = {
+      $transaction: (work: (client: typeof tx) => Promise<unknown>) => work(tx),
+    } as unknown as PrismaService
+    const service = new OrdersService(prisma)
+
+    await expect(
+      service.updateOrder('buyer', 'cart', { orderStatus: requested }),
+    ).rejects.toThrow('This order change is unavailable to buyers')
+    expect(update).not.toHaveBeenCalled()
+  })
+})

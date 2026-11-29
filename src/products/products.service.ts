@@ -150,7 +150,7 @@ export class ProductsService {
       price: product.price.toString(),
       productPrices: product.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     } as Product
   }
@@ -200,7 +200,7 @@ export class ProductsService {
       price: p.price.toString(),
       productPrices: p.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     })) as Product[]
   }
@@ -226,7 +226,7 @@ export class ProductsService {
       price: product.price.toString(),
       productPrices: product.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     } as Product
   }
@@ -252,7 +252,7 @@ export class ProductsService {
       price: product.price.toString(),
       productPrices: product.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     } as Product
   }
@@ -336,7 +336,7 @@ export class ProductsService {
       price: product.price.toString(),
       productPrices: product.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     } as Product
   }

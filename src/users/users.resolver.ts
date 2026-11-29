@@ -45,6 +45,7 @@ export class UsersResolver {
         name: 'setPassword',
         description: 'Set a password for a user who does not have one yet'
     })
+    @UseGuards(GqlAuthGuard)
     async setPassword(
         @Context() context: any,
         @Args('input', { type: () => SetPasswordInput }) input: SetPasswordInput,
@@ -59,6 +60,7 @@ export class UsersResolver {
         name: 'updatePassword',
         description: 'Update a user\'s password (requires old password verification)'
     })
+    @UseGuards(GqlAuthGuard)
     async updatePassword(
         @Context() context: any,
         @Args('input', { type: () => UpdatePasswordInput }) input: UpdatePasswordInput,
