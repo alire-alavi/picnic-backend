@@ -1,11 +1,12 @@
 import { AbstractModel } from '@picnic/utils'
-import { Field, ObjectType, registerEnumType } from '@nestjs/graphql'
+import { Field, ID, ObjectType, registerEnumType } from '@nestjs/graphql'
 import { User } from '../../users/models/user.model'
 import { Product } from '../../products/models/product.model'
 import { Channel } from '../../channels/models/channel.model'
 import {
   OrderStatus as PrismaOrderStatus,
   ShippingMethod as PrismaShippingMethod,
+  SellingMode,
 } from '@prisma/client'
 
 // Re-export Prisma's OrderStatus enum for GraphQL
@@ -35,12 +36,27 @@ export class OrderItem extends AbstractModel {
 
   @Field()
   lineTotal: string
+
+  @Field()
+  unitPrice: string
+
+  @Field(() => ID, { nullable: true })
+  variantId: string | null
+
+  @Field(() => String, { nullable: true })
+  variantName: string | null
+
+  @Field(() => String, { nullable: true })
+  currencyCode: string | null
 }
 
 @ObjectType()
 export class Order extends AbstractModel {
   @Field(() => User)
   user: User
+
+  @Field(() => SellingMode)
+  cartMode: SellingMode
 
   @Field(() => OrderStatus)
   orderStatus: typeof OrderStatus

@@ -39,6 +39,18 @@ enum PurchasePolicy {
   TEAM_VERIFICATION
 }
 
+enum ProcurementScope {
+  CART_READ
+  CART_WRITE
+  CHECKOUT_DELIVERY
+}
+
+enum ProcurementAction {
+  ADD_CART_ITEM
+  REMOVE_CART_ITEM
+  SET_ORDER_DELIVERY
+}
+
 model ProductPrice {
   id         String  @id @default(cuid())
   productId  String
@@ -80,19 +92,46 @@ model Channel {
 }
 
 model User {
-  id            String     @id @default(uuid())
-  email         String?    @unique
-  phoneNumber   String?
-  passwordHash  String?
-  name          String?
-  role          UserRole   @default(USER)
-  preferences   Json?
-  profileStatus UserStatus @default(INCOMPLETE)
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
-  orders        Order[]
-  addresses     Address[]
-  profile       Profile?
+  id               String            @id @default(uuid())
+  email            String?           @unique
+  phoneNumber      String?
+  passwordHash     String?
+  name             String?
+  role             UserRole          @default(USER)
+  preferences      Json?
+  profileStatus    UserStatus        @default(INCOMPLETE)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  orders           Order[]
+  addresses        Address[]
+  profile          Profile?
+  procurementTools ProcurementTool[]
+}
+
+model ProcurementTool {
+  id        String                @id @default(uuid())
+  buyerId   String
+  buyer     User                  @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  name      String
+  tokenHash String                @unique
+  scopes    ProcurementScope[]
+  createdAt DateTime              @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+  activity  ProcurementActivity[]
+
+  @@index([buyerId])
+}
+
+model ProcurementActivity {
+  id        String            @id @default(uuid())
+  toolId    String
+  tool      ProcurementTool   @relation(fields: [toolId], references: [id], onDelete: Cascade)
+  action    ProcurementAction
+  orderId   String
+  createdAt DateTime          @default(now())
+
+  @@index([toolId, createdAt])
 }
 
 model Profile {
@@ -269,10 +308,12 @@ enum DeliveryMethod {
 
 model Order {
   id             String          @id @default(uuid())
-  userId         String
+  userId         String?
+  guestTokenHash String?
+  cartMode       SellingMode     @default(RETAIL)
   orderStatus    OrderStatus     @default(PAYMENT_REQUIRED)
   shippingMethod ShippingMethod?
-  user           User            @relation(fields: [userId], references: [id])
+  user           User?           @relation(fields: [userId], references: [id])
   channelId      String?
   channel        Channel?        @relation(fields: [channelId], references: [id])
   createdAt      DateTime        @default(now())
@@ -280,7 +321,9 @@ model Order {
   orderItems     OrderItem[]
   delivery       OrderDelivery?
 
+  @@unique([guestTokenHash, cartMode])
   @@index([channelId])
+  @@index([userId, cartMode, orderStatus])
 }
 
 model OrderDelivery {

@@ -7,11 +7,23 @@ import {
   ResolveField,
   Resolver,
 } from '@nestjs/graphql'
-import { UseGuards } from '@nestjs/common'
+import { ForbiddenException, UseGuards } from '@nestjs/common'
 import { OrdersService } from './orders.service'
 import { Order, OrderItem, OrderStatus } from './models/order.model'
 import { GqlAuthGuard } from '../auth'
-import { OrderStatus as PrismaOrderStatus, Prisma } from '@prisma/client'
+import {
+  OrderStatus as PrismaOrderStatus,
+  Prisma,
+  ProcurementAction,
+  ProcurementScope,
+} from '@prisma/client'
+import {
+  BuyerContext,
+  getBuyerActor,
+  ProcurementGuard,
+  ProcurementPermission,
+} from '../procurement/procurement.guard'
+import { ProcurementService } from '../procurement/procurement.service'
 import { AddItemToCartInput } from './dto/add-to-cart.input'
 import { RemoveItemFromCartInput } from './dto/remove-from-cart.input'
 import { UpdateOrderInput } from './dto/update-order.input'
@@ -33,9 +45,24 @@ type OrderAmounts = {
   delivery?: { currencyCode: string } | null
 }
 
+function omitBuyerContact<
+  T extends {
+    user: { id: string; role: string; createdAt: Date; updatedAt: Date } | null
+  },
+>(order: T) {
+  const { id, role, createdAt, updatedAt } = order.user!
+  return {
+    ...order,
+    user: { id, role, createdAt, updatedAt, orders: [], addresses: [] },
+  }
+}
+
 @Resolver(() => Order)
 export class OrdersResolver {
-  constructor(private readonly orderSerivce: OrdersService) {}
+  constructor(
+    private readonly ordersService: OrdersService,
+    private readonly procurement: ProcurementService,
+  ) {}
 
   @ResolveField()
   currencyCode(@Parent() order: OrderAmounts) {
@@ -55,55 +82,97 @@ export class OrdersResolver {
   }
 
   @Query(() => [Order])
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(ProcurementGuard)
+  @ProcurementPermission(ProcurementScope.CART_READ)
   async orders(
-    @Context() context: any,
+    @Context('req') req: BuyerContext['req'],
     @Args('status', { type: () => OrderStatus, nullable: true })
     status?: PrismaOrderStatus,
-  ): Promise<Order[]> {
-    const userId = context.req.user.userId
-    const response = await this.orderSerivce.findOrders(userId, status)
-    return response as any
+  ) {
+    const { userId, toolId } = getBuyerActor(req)
+    if (toolId && status && status !== PrismaOrderStatus.PENDING) {
+      throw new ForbiddenException(
+        'This procurement tool can read pending carts only',
+      )
+    }
+    const orders = await this.ordersService.findOrders(
+      userId,
+      toolId ? PrismaOrderStatus.PENDING : status,
+    )
+    return toolId ? orders.map(omitBuyerContact) : orders
   }
 
   @Mutation(() => Order)
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(ProcurementGuard)
+  @ProcurementPermission(ProcurementScope.CART_WRITE)
   async addItemToCart(
-    @Context() context: any,
-    @Args('input') input: AddItemToCartInput,
-  ): Promise<Order> {
-    const userId = context.req.user.userId
-    const response = await this.orderSerivce.addItemToCart(
+    @Context('req') req: BuyerContext['req'],
+    @Args('input') { productId, quantity, channelId }: AddItemToCartInput,
+  ) {
+    const { userId, toolId } = getBuyerActor(req)
+    if (!toolId) {
+      return this.ordersService.addItemToCart(
+        userId,
+        productId,
+        quantity,
+        channelId,
+      )
+    }
+    const order = await this.procurement.recordOrderChange(
       userId,
-      input.productId,
-      input.quantity,
-      input.channelId,
+      toolId,
+      ProcurementScope.CART_WRITE,
+      ProcurementAction.ADD_CART_ITEM,
+      async (tx) => {
+        const value = await this.ordersService.addItemToCart(
+          userId,
+          productId,
+          quantity,
+          channelId,
+          tx,
+        )
+        return { orderId: value.id, value }
+      },
     )
-    return response as any
+    return omitBuyerContact(order)
   }
 
   @Mutation(() => Order)
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(ProcurementGuard)
+  @ProcurementPermission(ProcurementScope.CART_WRITE)
   async removeItemFromCart(
-    @Context() context: any,
-    @Args('input') input: RemoveItemFromCartInput,
-  ): Promise<Order> {
-    const userId = context.req.user.userId
-    const response = await this.orderSerivce.removeItemFromCart(
+    @Context('req') req: BuyerContext['req'],
+    @Args('input') { productId }: RemoveItemFromCartInput,
+  ) {
+    const { userId, toolId } = getBuyerActor(req)
+    if (!toolId) {
+      return this.ordersService.removeItemFromCart(userId, productId)
+    }
+    const order = await this.procurement.recordOrderChange(
       userId,
-      input.productId,
+      toolId,
+      ProcurementScope.CART_WRITE,
+      ProcurementAction.REMOVE_CART_ITEM,
+      async (tx) => {
+        const value = await this.ordersService.removeItemFromCart(
+          userId,
+          productId,
+          tx,
+        )
+        return { orderId: value.id, value }
+      },
     )
-    return response as any
+    return omitBuyerContact(order)
   }
 
   @Mutation(() => Order)
   @UseGuards(GqlAuthGuard)
   async updateOrder(
-    @Context() context: any,
+    @Context('req') req: BuyerContext['req'],
     @Args('input') input: UpdateOrderInput,
-  ): Promise<Order> {
-    const userId = context.req.user.userId
-    const response = await this.orderSerivce.updateOrder(
+  ) {
+    const { userId } = req.user
+    const response = await this.ordersService.updateOrder(
       userId,
       input.orderId,
       {
@@ -112,12 +181,17 @@ export class OrdersResolver {
         channelId: input.channelId,
       },
     )
-    return response as any
+    return response
   }
 }
 
 @Resolver(() => OrderItem)
 export class OrderItemsResolver {
+  @ResolveField()
+  unitPrice(@Parent() item: { price: Prisma.Decimal }) {
+    return item.price.toFixed()
+  }
+
   @ResolveField()
   lineTotal(@Parent() item: { price: Prisma.Decimal; quantity: number }) {
     return getItemTotal(item).toFixed()

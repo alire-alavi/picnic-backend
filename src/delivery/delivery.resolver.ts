@@ -1,7 +1,13 @@
 import { UseGuards } from '@nestjs/common'
 import { Args, Context, ID, Mutation, Query, Resolver } from '@nestjs/graphql'
-import { Request } from 'express'
-import { GqlAuthGuard } from '../auth'
+import { ProcurementAction, ProcurementScope } from '@prisma/client'
+import {
+  type BuyerContext,
+  getBuyerActor,
+  ProcurementGuard,
+  ProcurementPermission,
+} from '../procurement/procurement.guard'
+import { ProcurementService } from '../procurement/procurement.service'
 import {
   DeliveryDestinationInput,
   DeliveryMarket,
@@ -11,11 +17,12 @@ import {
 import { DeliveryService } from './delivery.service'
 import { getDeliveryMarket, quoteDelivery } from './market'
 
-type BuyerRequest = Request & { user: { userId: string } }
-
 @Resolver()
 export class DeliveryResolver {
-  constructor(private readonly delivery: DeliveryService) {}
+  constructor(
+    private readonly delivery: DeliveryService,
+    private readonly procurement: ProcurementService,
+  ) {}
 
   @Query(() => DeliveryMarket)
   deliveryMarket() {
@@ -31,20 +38,38 @@ export class DeliveryResolver {
   }
 
   @Query(() => SavedOrderDelivery, { nullable: true })
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(ProcurementGuard)
+  @ProcurementPermission(ProcurementScope.CHECKOUT_DELIVERY)
   orderDelivery(
-    @Context('req') req: BuyerRequest,
+    @Context() { req }: BuyerContext,
     @Args('orderId', { type: () => ID }) orderId: string,
   ) {
-    return this.delivery.getSelection(req.user.userId, orderId)
+    return this.delivery.getSelection(getBuyerActor(req).userId, orderId)
   }
 
   @Mutation(() => SavedOrderDelivery)
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(ProcurementGuard)
+  @ProcurementPermission(ProcurementScope.CHECKOUT_DELIVERY)
   setOrderDelivery(
-    @Context('req') req: BuyerRequest,
+    @Context() { req }: BuyerContext,
     @Args('input') input: SetOrderDeliveryInput,
   ) {
-    return this.delivery.saveSelection(req.user.userId, input)
+    const { userId, toolId } = getBuyerActor(req)
+    if (!toolId) return this.delivery.saveSelection(userId, input)
+
+    return this.procurement.recordOrderChange(
+      userId,
+      toolId,
+      ProcurementScope.CHECKOUT_DELIVERY,
+      ProcurementAction.SET_ORDER_DELIVERY,
+      async (tx) => {
+        const value = await this.delivery.saveSelectionInTransaction(
+          tx,
+          userId,
+          input,
+        )
+        return { orderId: value.orderId, value }
+      },
+    )
   }
 }

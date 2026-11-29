@@ -16,11 +16,33 @@ export async function runCartTransaction<T>(
     } catch (error) {
       if (
         !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-        error.code !== 'P2034'
+        (error.code !== 'P2034' && !isGuestCartCollision(error))
       ) {
         throw error
       }
     }
   }
   throw new ConflictException('The cart is busy. Try the change again.')
+}
+
+function isGuestCartCollision(error: Prisma.PrismaClientKnownRequestError) {
+  const target = error.meta?.target
+  return (
+    error.code === 'P2002' &&
+    Array.isArray(target) &&
+    target.includes('guestTokenHash')
+  )
+}
+
+export async function clearCartDelivery(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+) {
+  const removed = await tx.orderDelivery.deleteMany({ where: { orderId } })
+  if (removed.count) {
+    await tx.order.update({
+      where: { id: orderId },
+      data: { shippingMethod: null },
+    })
+  }
 }
