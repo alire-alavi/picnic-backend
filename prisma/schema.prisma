@@ -261,6 +261,12 @@ enum ShippingMethod {
   CARGO
 }
 
+enum DeliveryMethod {
+  SNAPP
+  PICKUP
+  IRAN_POST
+}
+
 model Order {
   id             String          @id @default(uuid())
   userId         String
@@ -272,8 +278,23 @@ model Order {
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   orderItems     OrderItem[]
+  delivery       OrderDelivery?
 
   @@index([channelId])
+}
+
+model OrderDelivery {
+  orderId        String         @id
+  order          Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  method         DeliveryMethod
+  currencyCode   String
+  shippingAmount Decimal?
+  subtotal       Decimal
+  total          Decimal
+  minimumDays    Int?
+  maximumDays    Int?
+  destination    String
+  addressId      String?
 }
 
 enum AddressType {
