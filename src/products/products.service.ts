@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service'
 import { ProductsFilter } from './dto/products.interface'
 import { Product } from './models/product.model'
 import { CatalogPackItem, ProductCatalog } from './models/product-catalog.model'
+import { getDeliveryMarket } from '../delivery/market'
 
 @Injectable()
 export class ProductsService {
@@ -37,6 +38,7 @@ export class ProductsService {
       deliveryConditions: {
         shippingIncludedInPrice: false,
         destinationRequiredForQuote: true,
+        market: getDeliveryMarket(),
       },
       sellingModes: product.sellingModes
         .filter(({ variants }) => variants.length > 0)
@@ -148,7 +150,7 @@ export class ProductsService {
       price: product.price.toString(),
       productPrices: product.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     } as Product
   }
@@ -198,7 +200,7 @@ export class ProductsService {
       price: p.price.toString(),
       productPrices: p.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     })) as Product[]
   }
@@ -224,7 +226,7 @@ export class ProductsService {
       price: product.price.toString(),
       productPrices: product.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     } as Product
   }
@@ -250,7 +252,7 @@ export class ProductsService {
       price: product.price.toString(),
       productPrices: product.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     } as Product
   }
@@ -334,7 +336,7 @@ export class ProductsService {
       price: product.price.toString(),
       productPrices: product.productPrices.map((pp) => ({
         ...pp,
-        amount: pp.amount.toString(),
+        amount: pp.amount.toFixed(),
       })),
     } as Product
   }

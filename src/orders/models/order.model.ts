@@ -5,7 +5,7 @@ import { Product } from '../../products/models/product.model'
 import { Channel } from '../../channels/models/channel.model'
 import {
   OrderStatus as PrismaOrderStatus,
-  ShippingMethod as PrismaShippingMethod
+  ShippingMethod as PrismaShippingMethod,
 } from '@prisma/client'
 
 // Re-export Prisma's OrderStatus enum for GraphQL
@@ -32,6 +32,9 @@ export class OrderItem extends AbstractModel {
 
   @Field()
   price: number
+
+  @Field()
+  lineTotal: string
 }
 
 @ObjectType()
@@ -50,6 +53,12 @@ export class Order extends AbstractModel {
 
   @Field(() => Channel, { nullable: true })
   channel?: Channel
+
+  @Field(() => String, { nullable: true })
+  currencyCode: string | null
+
+  @Field(() => String)
+  itemsSubtotal: string
 
   @Field(() => [OrderItem])
   orderItems: OrderItem[]
