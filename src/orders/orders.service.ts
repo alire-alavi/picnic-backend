@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common'
+import { getLegacyCartPrice, legacyCartProduct } from './legacy-cart-price'
+import { BadRequestException, Injectable } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
 import { OrderStatus, ShippingMethod, Prisma } from '@prisma/client'
 
@@ -88,7 +89,7 @@ export class OrdersService {
     // First, get the product to retrieve its current price
     const product = await this.prismaService.product.findUnique({
       where: { id: productId },
-      select: { id: true, price: true },
+      select: legacyCartProduct,
     })
 
     if (!product) {
@@ -106,6 +107,9 @@ export class OrdersService {
       },
     })
 
+    const existingItem = cart?.orderItems.find((item) => item.itemId === productId)
+    const price = existingItem?.price ?? getLegacyCartPrice(product)
+
     // If no PENDING cart exists, create one
     if (!cart) {
       cart = await this.prismaService.order.create({
@@ -120,11 +124,6 @@ export class OrdersService {
       })
     }
 
-    // Check if this product is already in the cart
-    const existingItem = cart.orderItems.find(
-      (item) => item.itemId === productId,
-    )
-
     if (existingItem) {
       // Update the quantity of the existing item
       await this.prismaService.orderItem.update({
@@ -138,7 +137,7 @@ export class OrdersService {
           orderId: cart.id,
           itemId: productId,
           quantity,
-          price: product.price,
+          price,
         },
       })
     }
@@ -234,9 +233,18 @@ export class OrdersService {
       throw new Error('Order not found or does not belong to user')
     }
 
-    // Update the order
+    if (
+      order.orderStatus !== OrderStatus.PENDING ||
+      (data.orderStatus &&
+        data.orderStatus !== OrderStatus.PENDING &&
+        data.orderStatus !== OrderStatus.SUBMITTED &&
+        data.orderStatus !== OrderStatus.CANCELLED)
+    ) {
+      throw new BadRequestException('This order change is unavailable to buyers')
+    }
+
     const updatedOrder = await this.prismaService.order.update({
-      where: { id: orderId },
+      where: { id: orderId, userId, orderStatus: OrderStatus.PENDING },
       data,
       include: {
         user: true,
