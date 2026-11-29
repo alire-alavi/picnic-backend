@@ -1,16 +1,57 @@
-import { Args, Context, Mutation, Query, Resolver } from '@nestjs/graphql'
+import {
+  Args,
+  Context,
+  Mutation,
+  Parent,
+  Query,
+  ResolveField,
+  Resolver,
+} from '@nestjs/graphql'
 import { UseGuards } from '@nestjs/common'
 import { OrdersService } from './orders.service'
 import { Order, OrderStatus } from './models/order.model'
 import { GqlAuthGuard } from '../auth'
-import { OrderStatus as PrismaOrderStatus } from '@prisma/client'
+import { OrderStatus as PrismaOrderStatus, Prisma } from '@prisma/client'
 import { AddItemToCartInput } from './dto/add-to-cart.input'
 import { RemoveItemFromCartInput } from './dto/remove-from-cart.input'
 import { UpdateOrderInput } from './dto/update-order.input'
 
-@Resolver()
+import {
+  getItemsSubtotal,
+  getOrderCurrencyCode,
+  LEGACY_CART_CURRENCY,
+} from './order-amounts'
+
+type OrderAmounts = {
+  orderStatus: PrismaOrderStatus
+  orderItems: {
+    price: Prisma.Decimal
+    quantity: number
+    currencyCode: string | null
+  }[]
+  delivery?: { currencyCode: string } | null
+}
+
+@Resolver(() => Order)
 export class OrdersResolver {
-  constructor(private readonly orderSerivce: OrdersService) { }
+  constructor(private readonly orderSerivce: OrdersService) {}
+
+  @ResolveField()
+  currencyCode(@Parent() order: OrderAmounts) {
+    const legacyCurrency =
+      order.orderStatus === PrismaOrderStatus.PENDING
+        ? LEGACY_CART_CURRENCY
+        : null
+    return (
+      order.delivery?.currencyCode ??
+      getOrderCurrencyCode(order.orderItems, legacyCurrency)
+    )
+  }
+
+  @ResolveField()
+  itemsSubtotal(@Parent() order: OrderAmounts) {
+    return getItemsSubtotal(order.orderItems).toFixed()
+  }
 
   @Query(() => [Order])
   @UseGuards(GqlAuthGuard)
@@ -72,5 +113,4 @@ export class OrdersResolver {
     )
     return response as any
   }
-
 }
